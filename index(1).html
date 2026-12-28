@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#080713">
+<title>CURSED CAM — Hollow Purple</title>
+<style>
+*{box-sizing:border-box}html,body,#app{margin:0;width:100%;height:100%;overflow:hidden;background:#080713;color:#fff;font-family:system-ui,-apple-system,sans-serif}
+#camera,#fx{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}#camera{transform:scaleX(-1)}#fx{pointer-events:none}
+#top{position:absolute;top:10px;left:0;right:0;padding:14px;display:flex;justify-content:space-between;align-items:center;background:linear-gradient(#05050acc,transparent)}
+.brand{font-weight:900;letter-spacing:2px;font-size:19px}.brand span{color:#bd79ff}
+#status{font-size:11px;background:#171326dd;padding:8px 11px;border-radius:20px}
+#panel{position:absolute;bottom:14px;left:12px;right:12px;padding:14px;border:1px solid #ffffff35;border-radius:18px;background:#0b0918e8;backdrop-filter:blur(14px)}
+#instruction{font-weight:850;font-size:16px;margin-bottom:5px}#sub{font-size:12px;color:#c9c2d8;min-height:32px;line-height:1.4}
+.row{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}button{border:1px solid #ffffff35;color:white;background:#211b35;border-radius:11px;padding:10px 12px;font-weight:750;font-size:12px}button.primary{background:linear-gradient(110deg,#5d3b9b,#a33ac5);border:0}button:disabled{opacity:.4}
+#intro{position:absolute;inset:0;z-index:5;display:grid;place-items:center;background:#080713f2;padding:24px;text-align:center}.card{max-width:380px;padding:25px;border:1px solid #ffffff25;border-radius:22px;background:#141025}.card h1{margin:0 0 8px;letter-spacing:2px}.card h1 span{color:#bd79ff}.card p{font-size:13px;color:#c8c1d8;line-height:1.5}
+#toast{position:absolute;top:22%;left:50%;transform:translateX(-50%);z-index:4;font-weight:950;letter-spacing:2px;background:#160f2be8;padding:10px 16px;border-radius:20px;opacity:0;pointer-events:none;white-space:nowrap;text-shadow:0 0 12px #fff;transition:opacity .15s}
+@media(min-width:700px){#panel{left:50%;right:auto;transform:translateX(-50%);width:min(560px,90%)}}
+</style>
+</head>
+<body>
+<div id="app">
+<video id="camera" autoplay playsinline muted></video><canvas id="fx"></canvas>
+<div id="top"><div class="brand">CURSED <span>CAM</span></div><div id="status">Camera not started</div></div>
+<div id="toast"></div>
+<section id="panel"><div id="instruction">Ready to awaken your cursed technique?</div><div id="sub">Start the camera and keep one hand visible.</div>
+<div class="row"><button class="primary" id="startBtn">START CAMERA</button><button id="switchBtn" disabled>SWITCH CAMERA</button><button id="soundBtn">SOUND: OFF</button><button id="resetBtn">RESET</button></div></section>
+<div id="intro"><div class="card"><h1>CURSED <span>CAM</span></h1><p>Hollow Purple — mobile AR prototype. Raise index for Blue, add middle for Red, cross fingertips to fuse, make a fist to charge, then open your hand or flick to launch.</p><p><b>Tip:</b> Sound starts only after you tap SOUND: ON. Use Chrome over HTTPS and good lighting.</p><button class="primary" id="beginBtn">BEGIN</button></div></div>
+</div>
+<script type="module">
+import {FilesetResolver,HandLandmarker} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const v=document.querySelector('#camera'),c=document.querySelector('#fx'),x=c.getContext('2d'),status=document.querySelector('#status'),ins=document.querySelector('#instruction'),sub=document.querySelector('#sub'),toast=document.querySelector('#toast');
+let model,stream,facing='user',running=false,sound=false,audio,stage='idle',charge=0,prev=null,flick=0,shot=null,shotStart=0,impactStart=0,fuseStart=0,last=-1,W,H,toastTimer,particles=[],lastFrame=0;
+function size(){let d=Math.min(devicePixelRatio||1,2);W=c.clientWidth;H=c.clientHeight;c.width=W*d;c.height=H*d;x.setTransform(d,0,0,d,0,0)}new ResizeObserver(size).observe(c);size();
+function say(a,b){ins.textContent=a;sub.textContent=b}
+function pop(t){toast.textContent=t;toast.style.opacity=1;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.style.opacity=0,1350)}
+function audioCtx(){if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();return audio}
+function tone(freq,dur,type='sine',vol=.08,endFreq=null,delay=0){if(!sound)return;try{let ac=audioCtx(),o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+delay;o.type=type;o.frequency.setValueAtTime(freq,t);if(endFreq)o.frequency.exponentialRampToValueAtTime(Math.max(1,endFreq),t+dur);g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(vol,t+.025);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+dur+.04)}catch{}}
+function noise(dur=.3,vol=.05,filter=900){if(!sound)return;try{let ac=audioCtx(),n=Math.floor(ac.sampleRate*dur),buf=ac.createBuffer(1,n,ac.sampleRate),data=buf.getChannelData(0);for(let i=0;i<n;i++)data[i]=(Math.random()*2-1)*(1-i/n);let src=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();src.buffer=buf;f.type='lowpass';f.frequency.value=filter;g.gain.value=vol;src.connect(f);f.connect(g);g.connect(ac.destination);src.start()}catch{}}
+function sfx(kind){if(!sound)return;
+ if(kind==='blue'){tone(520,.48,'sine',.055,1250);tone(1040,.28,'triangle',.03,650,.08);tone(1750,.18,'sine',.018,900,.15);noise(.3,.03,2400)}
+ if(kind==='red'){tone(145,.5,'sawtooth',.055,42);tone(290,.38,'triangle',.04,90,.06);noise(.38,.04,1300)}
+ if(kind==='fuse'){tone(95,.9,'sawtooth',.07,880);tone(390,.78,'sine',.06,65,.06);tone(1450,.42,'triangle',.05,110,.18);tone(2100,.3,'sawtooth',.025,260,.27);noise(.82,.075,3000)}
+ if(kind==='charge'){tone(65,.95,'sawtooth',.045,360);tone(145,.85,'sine',.04,980,.08);tone(510,.6,'triangle',.025,1400,.18)}
+ if(kind==='launch'){noise(.95,.16,2200);tone(100,1.05,'sawtooth',.09,25);tone(820,.42,'triangle',.06,85,.04);tone(1420,.32,'sine',.035,160,.12)}
+ if(kind==='impact'){noise(1.5,.23,850);tone(42,1.2,'sawtooth',.12,18);tone(300,.8,'triangle',.065,32,.08);tone(920,.35,'sine',.035,65,.18)}
+}
+function point(p){return{x:(1-p.x)*W,y:p.y*H}}function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function glow(cx,cy,r,color,alpha=1){let g=x.createRadialGradient(cx,cy,0,cx,cy,r);g.addColorStop(0,`rgba(255,255,255,${.92*alpha})`);g.addColorStop(.18,color);g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.beginPath();x.arc(cx,cy,r,0,Math.PI*2);x.fill()}
+function orb3D(cx,cy,r,color){x.save();x.globalCompositeOperation='lighter';let g=x.createRadialGradient(cx-r*.32,cy-r*.38,r*.025,cx,cy,r);g.addColorStop(0,'#ffffff');g.addColorStop(.12,color);g.addColorStop(.48,color+'dd');g.addColorStop(.78,'#211039');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.shadowBlur=r*.9;x.shadowColor=color;x.beginPath();x.arc(cx,cy,r,0,Math.PI*2);x.fill();x.strokeStyle='#ffffffbb';x.lineWidth=Math.max(1.2,r*.045);x.beginPath();x.ellipse(cx-r*.13,cy-r*.17,r*.68,r*.26,-.62,Math.PI*1.05,Math.PI*1.9);x.stroke();x.restore()}
+function lightning(x1,y1,x2,y2,color,seed=0,width=2){let dx=x2-x1,dy=y2-y1,len=Math.max(1,Math.hypot(dx,dy)),px=-dy/len,py=dx/len;x.save();x.globalCompositeOperation='lighter';x.strokeStyle=color;x.shadowBlur=18;x.shadowColor=color;x.lineWidth=width;x.beginPath();x.moveTo(x1,y1);for(let i=1;i<9;i++){let p=i/9,j=Math.sin(performance.now()*.035+i*8+seed)*Math.min(19,len*.075);x.lineTo(x1+dx*p+px*j,y1+dy*p+py*j)}x.lineTo(x2,y2);x.stroke();x.restore()}
+function energyCore(cx,cy,r){let t=performance.now()/1000;x.save();x.translate(cx,cy);x.globalCompositeOperation='lighter';glow(0,0,r*2.7,'#a94cff',1);for(let j=0;j<5;j++){x.save();x.rotate(t*(j%2?-2.5:2.1)+j);x.strokeStyle=j%2?'#efc9ff':'#8c43ff';x.lineWidth=2.8-j*.35;x.shadowBlur=24;x.shadowColor='#c77aff';x.beginPath();x.ellipse(0,0,r*(1.02+j*.12),r*(.32+j*.065),j*.25,0,Math.PI*2);x.stroke();x.restore()}orb3D(0,0,r*.58,'#b76aff');for(let i=0;i<24;i++){let a=t*3+i*Math.PI*2/24,rr=r*(.78+(i%4)*.17);lightning(Math.cos(a)*rr,Math.sin(a)*rr,Math.cos(a+.13)*rr*1.3,Math.sin(a+.13)*rr*1.3,i%2?'#e7b5ff':'#8b49ff',i,.9)}x.restore()}
+function star(cx,cy,r,color,dir=1,seed=0){let t=performance.now()/1000*dir+seed;x.save();x.translate(cx,cy);x.globalCompositeOperation='lighter';glow(0,0,r*2.5,color,.8);x.rotate(t*.8);for(let j=0;j<3;j++){x.save();x.rotate(j*Math.PI/3);x.strokeStyle=color;x.lineWidth=2.2-j*.35;x.shadowBlur=18;x.shadowColor=color;x.beginPath();x.ellipse(0,0,r*(1.15+j*.15),r*(.24+j*.05),0,0,Math.PI*2);x.stroke();x.restore()}x.rotate(t*1.6);x.fillStyle='#fff';x.shadowBlur=18;x.shadowColor=color;x.beginPath();for(let i=0;i<8;i++){let a=i*Math.PI/4,rr=i%2?r*.35:r*.82;x.lineTo(Math.cos(a)*rr,Math.sin(a)*rr)}x.closePath();x.fill();x.restore()}
+function fusionEffect(a,b){let t=performance.now()/1000,cx=(a.x+b.x)/2,cy=(a.y+b.y)/2,pulse=.78+Math.sin(t*19)*.22;x.save();x.globalCompositeOperation='lighter';glow(a.x,a.y,42,'#20aaff',1);glow(b.x,b.y,42,'#ff315b',1);for(let k=0;k<7;k++){let ang=t*5+k*Math.PI*2/7,ex=cx+Math.cos(ang)*48*pulse,ey=cy+Math.sin(ang)*48*pulse;lightning(a.x,a.y,ex,ey,'#55caff',k,2.4);lightning(b.x,b.y,ex,ey,'#ff668d',k+4,2.4)}orb3D(cx,cy,23+Math.sin(t*15)*5,'#b84dff');x.restore()}
+function spawnDebris(cx,cy,power){particles=[];let count=45+Math.round(power*85);for(let i=0;i<count;i++){let a=Math.random()*Math.PI*2,sp=(1+Math.random()*5)*(1+power*1.7);particles.push({x:cx,y:cy,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:1,size:2+Math.random()*7,rot:Math.random()*6,spin:(Math.random()-.5)*.25})}}
+function destruction(cx,cy,p){let power=charge,reach=Math.max(W,H)*(.14+p*(.48+power*.78));x.save();x.globalCompositeOperation='lighter';for(let k=0;k<6;k++){let rr=reach*(.42+k*.13);x.beginPath();x.ellipse(cx,cy,rr,rr*(.58+k*.045),k*.22,0,Math.PI*2);x.strokeStyle=`rgba(${k%2?175:235},${k%2?100:205},255,${(1-p)*.82})`;x.lineWidth=(1-p)*(5+power*9)+.8;x.shadowBlur=30;x.shadowColor='#bd70ff';x.stroke()}for(let i=0;i<particles.length;i++){let q=particles[i];q.x+=q.vx*(1/60);q.y+=q.vy*(1/60);q.vx*=.985;q.vy*=.985;q.life=Math.max(0,q.life-.009);q.rot+=q.spin;x.globalAlpha=q.life*(1-p*.45);x.fillStyle=i%4?'#d8a4ff':'#fff';x.save();x.translate(q.x,q.y);x.rotate(q.rot);x.fillRect(-q.size/2,-q.size/2,q.size,q.size*1.7);x.restore()}x.restore()}
+function up(l,t,p){return l[t].y<l[p].y-.025}function fist(l){return [8,12,16,20].every((t,i)=>l[t].y>l[[6,10,14,18][i]].y-.005)}function open(l){return [8,12,16,20].every((t,i)=>l[t].y<l[[6,10,14,18][i]].y-.02)}
+function reset(){stage='idle';charge=0;shot=null;prev=null;flick=0;particles=[];say('Summon Blue','Raise your index finger. Add your middle finger for Red.');pop('TECHNIQUE RESET')}
+function detect(l){let a=point(l[8]),b=point(l[12]),p=point(l[0]),now=performance.now();if(prev){flick=dist(p,prev.p)/Math.max(16,now-prev.t)}prev={p,t:now};let i=up(l,8,6),m=up(l,12,10),f=fist(l),o=open(l),cross=dist(a,b)<Math.min(W,H)*.095;
+ if(stage==='idle'||stage==='blue'||stage==='red'){
+  if(i&&m&&cross){stage='fusing';fuseStart=now;charge=0;pop('BLUE × RED');sfx('fuse');say('BLUE + RED — FUSION','Cursed energy is colliding. Hold your fingertips together…')}
+  else if(i&&m){if(stage!=='red')sfx('red');stage='red';say('Blue + Red','Bring your index and middle fingertips together and cross them to fuse.')}
+  else if(i){if(stage!=='blue')sfx('blue');stage='blue';say('BLUE — LAPSE','Raise your middle finger too to summon Red.')}
+  else{stage='idle';say('Summon Blue','Raise your index finger. Add your middle finger for Red.')}
+ }else if(stage==='fusing'){if(now-fuseStart>950){stage='purple';pop('HOLLOW PURPLE');say('HOLLOW PURPLE FORMED','Purple is locked. Blue and Red are disabled until you launch it. Make a fist to charge.')}}
+ else if(stage==='purple'){if(f){stage='charging';charge=.02;lastFrame=now;sfx('charge');say('Hollow Purple — charging','Hold your fist to build energy. Open your hand or flick to launch.')}else say('Hollow Purple formed','Purple is locked. Make a fist to charge; Blue and Red stay disabled.')}
+ else if(stage==='charging'){let dt=Math.min(.06,Math.max(0,(now-lastFrame)/1000));lastFrame=now;if(f)charge=Math.min(1,charge+dt*.32);if(o||flick>1.15){shot={x:(a.x+b.x)/2,y:(a.y+b.y)/2};shotStart=now;stage='launched';sfx('launch');pop('HOLLOW PURPLE — RELEASED');say('Hollow Purple launched','Brace for impact…')}}
+ else if(stage==='launched'&&now-shotStart>930){stage='impact';impactStart=now;spawnDebris(W/2,H*.43,charge);sfx('impact');pop('DESTRUCTION')}
+ else if(stage==='impact'&&now-impactStart>2050){stage='idle';charge=0;shot=null;prev=null;particles=[];pop('READY — SUMMON BLUE');say('Technique complete — ready again','Purple has been used. Raise your index finger to summon Blue again.')}
+ return{a,b,i,m}}
+function draw(q){if(!q)return;let{a,b,i,m}=q,t=performance.now();
+ if(stage==='blue'){if(i){orb3D(a.x,a.y,22,'#1b9fff');star(a.x,a.y,19,'#32bfff',1)}}
+ if(stage==='red'){if(i)orb3D(a.x,a.y,21,'#1b9fff');if(m){orb3D(b.x,b.y,22,'#ff315b');star(b.x,b.y,18,'#ff496e',-1)}}
+ if(stage==='fusing')fusionEffect(a,b);
+ if(stage==='purple'||stage==='charging'){let p={x:(a.x+b.x)/2,y:(a.y+b.y)/2},r=stage==='charging'?30+charge*57:31;orb3D(p.x,p.y,r,'#9f43ff');energyCore(p.x,p.y,r*.78);if(stage==='charging'){for(let k=0;k<Math.floor(5+charge*24);k++){let ang=t*.004+k*2.4,rr=r*(1.12+(k%4)*.2);lightning(p.x+Math.cos(ang)*rr,p.y+Math.sin(ang)*rr,p.x+Math.cos(ang+1)*rr*.55,p.y+Math.sin(ang+1)*rr*.55,'#d7a1ff',k,1.5)}x.fillStyle='white';x.textAlign='center';x.font='bold 12px system-ui';x.fillText('CHARGE '+Math.round(charge*100)+'%',p.x,p.y+r+28)}}
+ if(stage==='launched'&&shot){let prog=Math.min(1,(t-shotStart)/930),sx=shot.x,sy=shot.y-prog*H*.56;for(let j=0;j<9;j++)star(sx,sy+j*19,38-j*2.5,'#b45cff',1,j*.5);orb3D(sx,sy,42+charge*22,'#9f43ff');energyCore(sx,sy,35+charge*18);lightning(sx-90,sy+48,sx+90,sy-55,'#dca6ff',Math.floor(t/80),3)}
+ if(stage==='impact'){let p=Math.min(1,(t-impactStart)/2050);x.fillStyle='rgba(210,175,255,'+(Math.max(0,.78-p)*.7)+')';x.fillRect(0,0,W,H);destruction(W/2,H*.43,p);if(p<.2){x.fillStyle='rgba(255,255,255,'+((.2-p)*3)+')';x.fillRect(0,0,W,H)}}
+}
+async function start(){try{document.querySelector('#startBtn').disabled=true;status.textContent='Loading hand tracking…';if(!model){let vision=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');model=await HandLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:1})}stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:false});v.srcObject=stream;await v.play();running=true;document.querySelector('#switchBtn').disabled=false;status.textContent='Hand tracking ready';say('Show one hand','Use good lighting and keep fingertips in frame.');loop()}catch(e){status.textContent='Camera error';say('Could not start camera',e.message+' — use Chrome over HTTPS and allow camera permission.');document.querySelector('#startBtn').disabled=false}}
+function loop(){if(!running)return;x.clearRect(0,0,W,H);if(v.readyState>=2&&v.currentTime!==last){last=v.currentTime;let r=model.detectForVideo(v,performance.now());if(r.landmarks?.length){let l=r.landmarks[0];x.fillStyle='#ffffff88';for(let p of l){let q=point(p);x.beginPath();x.arc(q.x,q.y,1.7,0,Math.PI*2);x.fill()}draw(detect(l));status.textContent='Hand detected · '+stage.toUpperCase()}else status.textContent='Show your hand'}requestAnimationFrame(loop)}
+document.querySelector('#beginBtn').onclick=()=>document.querySelector('#intro').style.display='none';
+document.querySelector('#startBtn').onclick=start;
+document.querySelector('#switchBtn').onclick=async()=>{if(stream)stream.getTracks().forEach(t=>t.stop());facing=facing==='user'?'environment':'user';document.querySelector('#startBtn').disabled=false;await start()};
+document.querySelector('#soundBtn').onclick=e=>{sound=!sound;e.target.textContent='SOUND: '+(sound?'ON':'OFF');if(sound){audioCtx();tone(660,.12,'sine',.04,880)}};
+document.querySelector('#resetBtn').onclick=reset;
+if(!navigator.mediaDevices?.getUserMedia)say('Camera unavailable','Open in a modern browser over HTTPS.');
+</script>
+</body></html>
